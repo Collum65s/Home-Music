@@ -5,109 +5,176 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Home Music">
-<title>Home Music 試作版</title>
+<title>Home Music</title>
 <style>
 :root{color-scheme:light dark;--bg:#f3f5fb;--fg:#171a2b;--sub:#626880;--row:#fff;--ac:#3b5bdb}
 @media(prefers-color-scheme:dark){:root{--bg:#11152a;--fg:#eef0fa;--sub:#9da3bf;--row:#1b2140;--ac:#8aa0ff}}
-body{margin:0;background:var(--bg);color:var(--fg);font:16px -apple-system,sans-serif;padding:calc(16px + env(safe-area-inset-top)) 16px calc(200px + env(safe-area-inset-bottom))}
-h1{font-size:22px;margin:0 0 12px}
-button,.pick{border:0;border-radius:10px;background:var(--row);color:var(--fg);font:inherit;padding:12px 16px}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px -apple-system,sans-serif;padding:calc(16px + env(safe-area-inset-top)) 16px calc(100px + env(safe-area-inset-bottom))}
+h1{font-size:24px;margin:0 0 12px}
+button,.pick{border:0;border-radius:10px;background:var(--row);color:var(--fg);font:inherit;padding:10px 14px}
 .pick{display:inline-block;background:var(--ac);color:var(--bg)}
-li{list-style:none;padding:14px;background:var(--row);border-radius:10px;margin:6px 0;overflow-wrap:anywhere}
-li.on{outline:2px solid var(--ac)}
 ul{padding:0}
-footer{position:fixed;left:0;right:0;bottom:0;background:var(--row);padding:12px 16px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -2px 12px #0003}
-audio{width:100%;margin:8px 0}
-#now{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+li{list-style:none;display:flex;align-items:center;gap:12px;padding:8px 0}
+li.on b{color:var(--ac)}
+img,.art{width:52px;height:52px;border-radius:8px;object-fit:cover;background:var(--row) center/cover;flex:none}
+.t{flex:1;min-width:0;overflow-wrap:anywhere}
+small{display:block;color:var(--sub)}
+#mini{position:fixed;left:0;right:0;bottom:0;display:flex;align-items:center;gap:12px;background:var(--row);padding:10px 16px calc(10px + env(safe-area-inset-bottom));box-shadow:0 -2px 12px #0003}
+#full{position:fixed;inset:0;background:var(--bg);overflow:auto;padding:calc(16px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom));text-align:center}
+#full[hidden]{display:none}
+#big{width:min(100%,46vh);height:auto;aspect-ratio:1;margin:16px auto;border-radius:16px}
+input[type=range]{width:100%;accent-color:var(--ac)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:8px 0}
+button[aria-pressed=true]{background:var(--ac);color:var(--bg)}
 pre{font-size:12px;color:var(--sub);white-space:pre-wrap}
 </style>
 </head>
 <body>
-<h1>Home Music 試作版</h1>
+<h1>Home Music</h1>
 <label class="pick">ZIPから曲を追加<input id="zip" type="file" accept=".zip" multiple hidden></label>
 <p id="msg" role="status"></p>
 <ul id="list"></ul>
 <details><summary>テスト記録</summary><pre id="log"></pre></details>
-<footer>
-<div id="now">曲を選んでください</div>
-<audio id="a" controls playsinline></audio>
-<button id="prev">前の曲</button> <button id="next">次の曲</button>
-</footer>
+<div id="mini"><div class="art" id="small"></div><div class="t" id="open" role="button" tabindex="0">曲を選んでください</div><button class="toggle">再生</button></div>
+<section id="full" hidden>
+<div class="row"><button id="close">閉じる</button></div>
+<div class="art" id="big"></div>
+<h2 id="title"></h2><small id="artist"></small>
+<input id="seek" type="range" min="0" max="100" step="0.1" value="0" aria-label="再生位置">
+<div class="row"><small id="time">0:00</small><small id="dur">0:00</small></div>
+<div class="row"><button id="prev">前の曲</button><button class="toggle">再生</button><button id="next">次の曲</button></div>
+<div class="row"><button id="shuf" aria-pressed="false">シャッフル</button><button id="loop" aria-pressed="false">ループなし</button></div>
+</section>
+<audio id="a" playsinline preload="auto"></audio>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 const $=id=>document.getElementById(id), a=$('a');
 const types={mp3:'audio/mpeg',m4a:'audio/mp4',mp4:'audio/mp4',wav:'audio/wav',ogg:'audio/ogg'};
-let songs=[],cur=-1,db=null;
+let songs=[],cur=null,db=null,shuffle=false,loop=0,past=[],queue=[];
+const log=t=>$('log').textContent+=new Date().toLocaleTimeString()+' '+t+'\n';
+const fmt=t=>isFinite(t)?Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0'):'0:00';
+const store=m=>db.transaction('songs',m).objectStore('songs');
 
-function log(t){$('log').textContent+=new Date().toLocaleTimeString()+' '+t+'\n'}
+function hydrate(r){
+  return {id:r.name,title:r.title||r.name,artist:r.artist||'',url:URL.createObjectURL(r.blob),
+          art:r.cover?URL.createObjectURL(r.cover):''};
+}
+const bg=(el,s)=>el.style.backgroundImage=s&&s.art?'url("'+s.art+'")':'';
 function render(){
   $('list').textContent='';
-  songs.forEach((s,i)=>{
-    const li=document.createElement('li');
-    li.textContent=s.name; li.tabIndex=0;
-    if(i===cur)li.className='on';
-    li.onclick=()=>play(i);
+  if(!songs.length)$('list').textContent='まだ曲がありません。上のボタンからZIPを追加してください。';
+  for(const s of songs){
+    const li=document.createElement('li'), art=document.createElement('div'),
+      t=document.createElement('div'), b=document.createElement('b'),
+      sm=document.createElement('small'), del=document.createElement('button');
+    art.className='art'; bg(art,s); t.className='t';
+    b.textContent=s.title; sm.textContent=s.artist; t.append(b,sm);
+    del.textContent='削除'; del.onclick=e=>{e.stopPropagation();remove(s)};
+    li.append(art,t,del); li.onclick=()=>play(s); li.tabIndex=0;
+    if(s===cur)li.className='on';
     $('list').append(li);
-  });
+  }
+}
+function show(){
+  $('open').textContent=$('title').textContent=cur?cur.title:'曲を選んでください';
+  $('artist').textContent=cur?cur.artist:'';
+  bg($('small'),cur); bg($('big'),cur); render();
 }
 // 画面ロック中でも次へ進めるよう、play()まで同期で実行する
-function play(i){
-  if(!songs.length)return;
-  cur=(i+songs.length)%songs.length;
-  const s=songs[cur];
+function play(s,back){
+  if(!s)return;
+  if(cur&&!back&&cur!==s)past.push(cur);
+  cur=s; queue=queue.filter(x=>x!==s);
   a.src=s.url;
   a.play().catch(e=>log('再生失敗 '+e.name));
-  $('now').textContent=s.name;
   if('mediaSession' in navigator)
-    navigator.mediaSession.metadata=new MediaMetadata({title:s.name,artist:'Home Music'});
-  render();
-  log('開始: '+s.name+(document.hidden?'(画面オフ/裏)':''));
+    navigator.mediaSession.metadata=new MediaMetadata({title:s.title,artist:s.artist,artwork:s.art?[{src:s.art}]:[]});
+  show();
+  log('開始: '+s.title+(document.hidden?'(画面オフ/裏)':''));
 }
-a.onended=()=>play(cur+1);
-a.onpause=()=>log('停止');
-a.onerror=()=>log('読み込みエラー');
-$('next').onclick=()=>play(cur+1);
-$('prev').onclick=()=>play(cur-1);
+function next(auto){
+  if(!songs.length)return;
+  if(shuffle){
+    if(!queue.length){
+      if(auto&&!loop&&past.length>=songs.length-1)return;
+      queue=songs.filter(x=>x!==cur).sort(()=>Math.random()-.5);
+    }
+    play(queue[0]||cur);
+  }else{
+    const i=songs.indexOf(cur)+1;
+    if(auto&&!loop&&i>=songs.length)return;
+    play(songs[i%songs.length]);
+  }
+}
+function prev(){
+  if(a.currentTime>3){a.currentTime=0;return}
+  if(shuffle&&past.length)return play(past.pop(),true);
+  play(songs[(songs.indexOf(cur)-1+songs.length)%songs.length],true);
+}
+function toggle(){ if(!cur)return play(songs[0]); a.paused?a.play():a.pause() }
+function remove(s){
+  if(!confirm('「'+s.title+'」を削除しますか?'))return;
+  if(db)store('readwrite').delete(s.id);
+  songs=songs.filter(x=>x!==s); past=past.filter(x=>x!==s); queue=queue.filter(x=>x!==s);
+  if(cur===s){a.pause();a.removeAttribute('src');a.load();cur=null}
+  show();
+}
+a.onended=()=>{ if(loop===2){a.currentTime=0;a.play()}else next(true) };
+a.onplay=a.onpause=()=>{
+  document.querySelectorAll('.toggle').forEach(b=>b.textContent=a.paused?'再生':'一時停止');
+  if(a.paused)log('停止');
+};
+a.ontimeupdate=()=>{
+  $('time').textContent=fmt(a.currentTime); $('dur').textContent=fmt(a.duration);
+  $('seek').value=a.duration?a.currentTime/a.duration*100:0;
+};
+a.onerror=()=>{if(cur)log('読み込みエラー: '+cur.title)};
+$('seek').oninput=()=>{if(a.duration)a.currentTime=$('seek').value/100*a.duration};
+document.querySelectorAll('.toggle').forEach(b=>b.onclick=toggle);
+$('next').onclick=()=>next(false); $('prev').onclick=prev;
+$('open').onclick=()=>{if(cur)$('full').hidden=false};
+$('close').onclick=()=>$('full').hidden=true;
+$('shuf').onclick=()=>{shuffle=!shuffle;queue=[];past=[];$('shuf').setAttribute('aria-pressed',shuffle)};
+$('loop').onclick=()=>{loop=(loop+1)%3;$('loop').textContent=['ループなし','全曲ループ','1曲ループ'][loop];$('loop').setAttribute('aria-pressed',loop>0)};
 if('mediaSession' in navigator){
-  const h={play:()=>a.play(),pause:()=>a.pause(),nexttrack:()=>play(cur+1),previoustrack:()=>play(cur-1),seekto:d=>a.currentTime=d.seekTime};
+  const h={play:()=>a.play(),pause:()=>a.pause(),nexttrack:()=>next(false),previoustrack:prev,seekto:d=>a.currentTime=d.seekTime};
   for(const k in h)try{navigator.mediaSession.setActionHandler(k,h[k])}catch(e){}
 }
-
-function add(id,name,blob){songs.push({id,name,url:URL.createObjectURL(blob)})}
-function store(mode){return db.transaction('songs',mode).objectStore('songs')}
 try{
   const req=indexedDB.open('homemusic-proto',1);
   req.onupgradeneeded=()=>req.result.createObjectStore('songs',{keyPath:'name'});
-  req.onsuccess=()=>{
-    db=req.result;
-    store('readonly').getAll().onsuccess=e=>{e.target.result.forEach(s=>add(s.name,s.title||s.name,s.blob));render()};
-  };
+  req.onsuccess=()=>{db=req.result;store('readonly').getAll().onsuccess=e=>{songs=e.target.result.map(hydrate);render()}};
 }catch(e){log('保存機能が使えません')}
+render();
 
-// Home Musicの楽曲ZIP: manifest.json の song.file が再生用ファイル
+// Home Musicの楽曲ZIP。同じ曲を読み直した場合は上書きする
 async function importZip(file){
-  const zip=await JSZip.loadAsync(file);
-  const m=zip.file('manifest.json');
+  const zip=await JSZip.loadAsync(file), m=zip.file('manifest.json');
   if(!m)throw new Error('manifestなし');
   const info=JSON.parse(await m.async('string'));
   if(info.format!=='HomeMusicSong')throw new Error('形式が違います');
   const song=info.song, f=zip.file('song/'+song.file);
   const ext=String(song.file).split('.').pop().toLowerCase();
   if(!f||!types[ext])throw new Error('再生ファイルなし');
-  const id=song.id||file.name, title=song.title||file.name;
-  if(songs.some(x=>x.id===id))return 0;
-  const blob=new Blob([await f.async('arraybuffer')],{type:types[ext]});
-  add(id,title,blob);
-  if(db){const r=store('readwrite').put({name:id,title,blob});r.onerror=()=>log('保存失敗: '+title)}
-  return 1;
+  const rec={name:song.id||file.name,title:song.title||file.name,artist:song.artist||'',
+    blob:new Blob([await f.async('arraybuffer')],{type:types[ext]})};
+  const c=song.cover&&zip.file('song/'+song.cover);
+  if(c){
+    const x=song.cover.split('.').pop().toLowerCase();
+    rec.cover=new Blob([await c.async('arraybuffer')],{type:'image/'+(x==='jpg'?'jpeg':x)});
+  }
+  if(db){const r=store('readwrite').put(rec);r.onerror=()=>log('保存失敗: '+rec.title)}
+  const i=songs.findIndex(x=>x.id===rec.name), n=hydrate(rec);
+  if(i<0)songs.push(n);
+  else if(songs[i]!==cur)songs[i]=n;
 }
 $('zip').onchange=async e=>{
   let n=0,bad=[];
   $('msg').textContent='読み込み中です';
   for(const file of e.target.files){
-    try{n+=await importZip(file)}catch(err){bad.push(file.name);log(file.name+' '+err.message)}
+    try{await importZip(file);n++}catch(err){bad.push(file.name);log(file.name+' '+err.message)}
   }
-  $('msg').textContent=n+'曲を追加しました'+(bad.length?'。読み込めないZIP: '+bad.join('、')+'（Home Musicで書き出したZIPを選んでください）':'');
+  $('msg').textContent=n+'曲を読み込みました'+(bad.length?'。読み込めないZIP: '+bad.join('、'):'');
   render(); e.target.value='';
 };
 </script>

@@ -26,6 +26,11 @@ small{display:block;color:var(--sub)}
 input[type=range]{width:100%;accent-color:var(--ac)}
 .row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:8px 0}
 button[aria-pressed=true]{background:var(--ac);color:var(--bg)}
+#tabs{display:flex;gap:8px;overflow-x:auto;padding:4px 0}
+#tabs button{display:flex;align-items:center;gap:8px;white-space:nowrap}
+#tabs img{width:28px;height:28px}
+#head{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+#head[hidden]{display:none}
 pre{font-size:12px;color:var(--sub);white-space:pre-wrap}
 </style>
 </head>
@@ -33,6 +38,8 @@ pre{font-size:12px;color:var(--sub);white-space:pre-wrap}
 <h1>Home Music</h1>
 <label class="pick">ZIPから曲を追加<input id="zip" type="file" accept=".zip" multiple hidden></label>
 <p id="msg" role="status"></p>
+<nav id="tabs"></nav>
+<div id="head" hidden><button id="pick"></button><button id="rename">名前変更</button><label class="pick">ジャケット変更<input id="pcover" type="file" accept="image/*" hidden></label><button id="pdel">リスト削除</button></div>
 <ul id="list"></ul>
 <details><summary>テスト記録</summary><pre id="log"></pre></details>
 <div id="mini"><div class="art" id="small"></div><div class="t" id="open" role="button" tabindex="0">曲を選んでください</div><button class="toggle">再生</button></div>
@@ -60,21 +67,76 @@ function hydrate(r){
           art:r.cover?URL.createObjectURL(r.cover):''};
 }
 const bg=(el,s)=>el.style.backgroundImage=s&&s.art?'url("'+s.art+'")':'';
+let lists=[],view='',playing='',picking=false;
+try{lists=JSON.parse(localStorage.getItem('hm-lists'))||[]}catch(e){}
+const L=id=>lists.find(l=>l.id===id);
+const inList=l=>l.songs.map(id=>songs.find(s=>s.id===id)).filter(Boolean);
+const pool=()=>L(playing)?inList(L(playing)):songs;
+function save(){try{localStorage.setItem('hm-lists',JSON.stringify(lists))}catch(e){alert('保存できませんでした。画像を小さくしてください')}}
+function btn(text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=e=>{e.stopPropagation();fn()};return b}
+function openList(id){view=id;picking=false;render()}
 function render(){
+  const l=L(view);
+  $('tabs').textContent='';
+  const tab=(id,name,cover)=>{
+    const b=btn(name,()=>openList(id)); b.setAttribute('aria-pressed',view===id);
+    if(cover){const i=document.createElement('img');i.src=cover;i.alt='';b.prepend(i)}
+    $('tabs').append(b);
+  };
+  tab('','すべての曲');
+  for(const x of lists)tab(x.id,x.name,x.cover);
+  $('tabs').append(btn('＋新しいリスト',()=>{
+    const name=(prompt('再生リストの名前')||'').trim(); if(!name)return;
+    const x={id:Date.now().toString(36),name,cover:'',songs:[]};
+    lists.push(x); save(); view=x.id; picking=true; render();
+  }));
+  $('head').hidden=!l;
+  $('pick').textContent=picking?'追加を終える':'曲を追加';
+  const rows=l&&!picking?inList(l):songs;
   $('list').textContent='';
-  if(!songs.length)$('list').textContent='まだ曲がありません。上のボタンからZIPを追加してください。';
-  for(const s of songs){
+  if(!rows.length)$('list').textContent=l&&!picking?'「曲を追加」から曲を入れてください。':'まだ曲がありません。ZIPを追加してください。';
+  rows.forEach((s,i)=>{
     const li=document.createElement('li'), art=document.createElement('div'),
-      t=document.createElement('div'), b=document.createElement('b'),
-      sm=document.createElement('small'), del=document.createElement('button');
+      t=document.createElement('div'), b=document.createElement('b'), sm=document.createElement('small');
     art.className='art'; bg(art,s); t.className='t';
-    b.textContent=s.title; sm.textContent=s.artist; t.append(b,sm);
-    del.textContent='削除'; del.onclick=e=>{e.stopPropagation();remove(s)};
-    li.append(art,t,del); li.onclick=()=>play(s); li.tabIndex=0;
+    b.textContent=s.title; sm.textContent=s.artist; t.append(b,sm); li.append(art,t);
+    if(l&&picking){
+      const has=l.songs.includes(s.id);
+      li.append(btn(has?'追加済み':'追加',()=>{
+        l.songs=has?l.songs.filter(x=>x!==s.id):[...l.songs,s.id]; save(); render();
+      }));
+    }else{
+      if(l){
+        const move=d=>{const o=rows[i+d]; if(!o)return;
+          const p=l.songs.indexOf(s.id), q=l.songs.indexOf(o.id);
+          [l.songs[p],l.songs[q]]=[o.id,s.id]; save(); render()};
+        li.append(btn('↑',()=>move(-1)),btn('↓',()=>move(1)),
+          btn('外す',()=>{l.songs=l.songs.filter(x=>x!==s.id);save();render()}));
+      }else li.append(btn('削除',()=>remove(s)));
+      li.onclick=()=>{playing=view;queue=[];past=[];play(s)}; li.tabIndex=0;
+    }
     if(s===cur)li.className='on';
     $('list').append(li);
-  }
+  });
 }
+$('pick').onclick=()=>{picking=!picking;render()};
+$('rename').onclick=()=>{const l=L(view),n=(prompt('新しい名前',l.name)||'').trim(); if(n){l.name=n;save();render()}};
+$('pdel').onclick=()=>{
+  if(!confirm('「'+L(view).name+'」を削除しますか?曲は残ります'))return;
+  if(playing===view){playing='';queue=[];past=[]}
+  lists=lists.filter(l=>l.id!==view); save(); openList('');
+};
+// ジャケットは300pxの正方形に縮小して保存する
+$('pcover').onchange=e=>{
+  const f=e.target.files[0], l=L(view); if(!f||!l)return;
+  const img=new Image(), url=URL.createObjectURL(f);
+  img.onload=()=>{
+    const c=document.createElement('canvas'), m=Math.min(img.width,img.height); c.width=c.height=300;
+    c.getContext('2d').drawImage(img,(img.width-m)/2,(img.height-m)/2,m,m,0,0,300,300);
+    l.cover=c.toDataURL('image/jpeg',.8); URL.revokeObjectURL(url); save(); render();
+  };
+  img.src=url; e.target.value='';
+};
 function show(){
   $('open').textContent=$('title').textContent=cur?cur.title:'曲を選んでください';
   $('artist').textContent=cur?cur.artist:'';
@@ -93,28 +155,29 @@ function play(s,back){
   log('開始: '+s.title+(document.hidden?'(画面オフ/裏)':''));
 }
 function next(auto){
-  if(!songs.length)return;
+  const p=pool(); if(!p.length)return;
   if(shuffle){
     if(!queue.length){
-      if(auto&&!loop&&past.length>=songs.length-1)return;
-      queue=songs.filter(x=>x!==cur).sort(()=>Math.random()-.5);
+      if(auto&&!loop&&past.length>=p.length-1)return;
+      queue=p.filter(x=>x!==cur).sort(()=>Math.random()-.5);
     }
     play(queue[0]||cur);
   }else{
-    const i=songs.indexOf(cur)+1;
-    if(auto&&!loop&&i>=songs.length)return;
-    play(songs[i%songs.length]);
+    const i=p.indexOf(cur)+1;
+    if(auto&&!loop&&i>=p.length)return;
+    play(p[i%p.length]);
   }
 }
 function prev(){
   if(a.currentTime>3){a.currentTime=0;return}
   if(shuffle&&past.length)return play(past.pop(),true);
-  play(songs[(songs.indexOf(cur)-1+songs.length)%songs.length],true);
+  const p=pool(); if(p.length)play(p[(Math.max(p.indexOf(cur),0)-1+p.length)%p.length],true);
 }
-function toggle(){ if(!cur)return play(songs[0]); a.paused?a.play():a.pause() }
+function toggle(){ if(!cur)return play(pool()[0]); a.paused?a.play():a.pause() }
 function remove(s){
   if(!confirm('「'+s.title+'」を削除しますか?'))return;
   if(db)store('readwrite').delete(s.id);
+  lists.forEach(l=>l.songs=l.songs.filter(x=>x!==s.id)); save();
   songs=songs.filter(x=>x!==s); past=past.filter(x=>x!==s); queue=queue.filter(x=>x!==s);
   if(cur===s){a.pause();a.removeAttribute('src');a.load();cur=null}
   show();

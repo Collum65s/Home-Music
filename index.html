@@ -31,15 +31,26 @@ button[aria-pressed=true]{background:var(--ac);color:var(--bg)}
 #tabs img{width:28px;height:28px}
 #head{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 #head[hidden]{display:none}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}
+header h1{margin:0}
+#tabs{border-bottom:1px solid #8884;padding-bottom:12px}
+#tabs button{border-radius:999px;padding:6px 14px;min-height:40px}
+#head h2{flex:1;min-width:0;margin:0;font-size:20px;overflow-wrap:anywhere}
+#head{align-items:center}
+#editbox{display:flex;flex-direction:column;margin-top:8px;background:var(--row);border-radius:12px}
+#editbox[hidden]{display:none}
+#editbox>*{padding:14px 16px;text-align:left;border-radius:0}
+#editbox>*+*{border-top:1px solid #8883}
+#pdel{color:#e5484d}
 pre{font-size:12px;color:var(--sub);white-space:pre-wrap}
 </style>
 </head>
 <body>
-<h1>Home Music</h1>
-<label class="pick">ZIPから曲を追加<input id="zip" type="file" accept=".zip" multiple hidden></label>
+<header><h1>Home Music</h1><label class="pick">ZIP読込<input id="zip" type="file" accept=".zip" multiple hidden></label></header>
 <p id="msg" role="status"></p>
 <nav id="tabs"></nav>
-<div id="head" hidden><button id="pick"></button><button id="rename">名前変更</button><label class="pick">ジャケット変更<input id="pcover" type="file" accept="image/*" hidden></label><button id="pdel">リスト削除</button></div>
+<div id="head" hidden><h2 id="lname"></h2><button id="pick"></button><button id="edit" aria-expanded="false">編集</button></div>
+<div id="editbox" hidden><button id="rename">名前を変更</button><label>ジャケットを変更<input id="pcover" type="file" accept="image/*" hidden></label><button id="pdel">このリストを削除</button></div>
 <ul id="list"></ul>
 <details><summary>テスト記録</summary><pre id="log"></pre></details>
 <div id="mini"><div class="art" id="small"></div><div class="t" id="open" role="button" tabindex="0">曲を選んでください</div><button class="toggle">再生</button></div>
@@ -74,7 +85,8 @@ const inList=l=>l.songs.map(id=>songs.find(s=>s.id===id)).filter(Boolean);
 const pool=()=>L(playing)?inList(L(playing)):songs;
 function save(){try{localStorage.setItem('hm-lists',JSON.stringify(lists))}catch(e){alert('保存できませんでした。画像を小さくしてください')}}
 function btn(text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=e=>{e.stopPropagation();fn()};return b}
-function openList(id){view=id;picking=false;render()}
+function closeEdit(){$('editbox').hidden=true;$('edit').setAttribute('aria-expanded','false')}
+function openList(id){view=id;picking=false;closeEdit();render()}
 function render(){
   const l=L(view);
   $('tabs').textContent='';
@@ -85,12 +97,13 @@ function render(){
   };
   tab('','すべての曲');
   for(const x of lists)tab(x.id,x.name,x.cover);
-  $('tabs').append(btn('＋新しいリスト',()=>{
+  $('tabs').append(btn('＋新規',()=>{
     const name=(prompt('再生リストの名前')||'').trim(); if(!name)return;
     const x={id:Date.now().toString(36),name,cover:'',songs:[]};
-    lists.push(x); save(); view=x.id; picking=true; render();
+    lists.push(x); save(); view=x.id; picking=true; closeEdit(); render();
   }));
   $('head').hidden=!l;
+  $('lname').textContent=l?l.name:'';
   $('pick').textContent=picking?'追加を終える':'曲を追加';
   const rows=l&&!picking?inList(l):songs;
   $('list').textContent='';
@@ -119,7 +132,8 @@ function render(){
     $('list').append(li);
   });
 }
-$('pick').onclick=()=>{picking=!picking;render()};
+$('pick').onclick=()=>{picking=!picking;closeEdit();render()};
+$('edit').onclick=()=>{const open=$('editbox').hidden;$('editbox').hidden=!open;$('edit').setAttribute('aria-expanded',open)};
 $('rename').onclick=()=>{const l=L(view),n=(prompt('新しい名前',l.name)||'').trim(); if(n){l.name=n;save();render()}};
 $('pdel').onclick=()=>{
   if(!confirm('「'+L(view).name+'」を削除しますか?曲は残ります'))return;
@@ -240,6 +254,10 @@ $('zip').onchange=async e=>{
   $('msg').textContent=n+'曲を読み込みました'+(bad.length?'。読み込めないZIP: '+bad.join('、'):'');
   render(); e.target.value='';
 };
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.register('sw.js').catch(e=>log('オフライン準備に失敗 '+e.message));
+  navigator.serviceWorker.ready.then(()=>log('オフライン準備OK'));
+}
 </script>
 </body>
 </html>

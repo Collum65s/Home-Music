@@ -43,6 +43,34 @@ header h1{margin:0}
 #editbox>*+*{border-top:1px solid #8883}
 #pdel{color:#e5484d}
 pre{font-size:12px;color:var(--sub);white-space:pre-wrap}
+/* YouTube Music風 */
+:root{--bg:#fff;--fg:#0f0f0f;--sub:#606060;--row:#f1f1f1}
+@media(prefers-color-scheme:dark){:root{--bg:#030303;--fg:#fff;--sub:#aaa;--row:#212121}}
+button,.pick{border-radius:999px}
+.pick{background:var(--fg);color:var(--bg);font-size:14px;font-weight:600}
+h1{letter-spacing:-.03em}
+#tabs{border:0}
+#tabs button{border-radius:8px}
+#tabs button[aria-pressed=true]{background:var(--fg);color:var(--bg)}
+li .art{border-radius:4px}
+li b{font-weight:500}
+li button{background:none;color:var(--sub);padding:10px 8px;font-size:13px}
+#editbox{overflow:hidden}
+#mini{padding-top:12px;box-shadow:none}
+#mini .art{width:44px;height:44px;border-radius:4px}
+#bar{position:absolute;top:0;left:0;height:2px;width:0;background:var(--fg)}
+.ico{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;padding:0;background:none;flex:none}
+.ico svg{width:28px;height:28px;fill:currentColor}
+.pause,.playing .play{display:none}
+.playing .pause{display:block}
+#full{background:linear-gradient(var(--tint,#333),#030303 75%);color:#fff;--fg:#fff;--sub:#bbb;--row:#ffffff1f;--ac:#fff;--bg:#030303}
+#close{background:none}
+#full h2{margin:20px 0 4px;text-align:left;font-size:22px}
+#full>small{text-align:left;font-size:16px;margin-bottom:12px}
+#big{box-shadow:0 12px 40px #0006;border-radius:8px}
+.ctrl{justify-content:space-evenly}
+.ctrl .toggle{width:72px;height:72px;border-radius:50%;background:#fff;color:#000}
+.ctrl .toggle svg{width:36px;height:36px}
 </style>
 </head>
 <body>
@@ -53,14 +81,14 @@ pre{font-size:12px;color:var(--sub);white-space:pre-wrap}
 <div id="editbox" hidden><button id="rename">名前を変更</button><label>ジャケットを変更<input id="pcover" type="file" accept="image/*" hidden></label><button id="pdel">このリストを削除</button></div>
 <ul id="list"></ul>
 <details><summary>テスト記録</summary><pre id="log"></pre></details>
-<div id="mini"><div class="art" id="small"></div><div class="t" id="open" role="button" tabindex="0">曲を選んでください</div><button class="toggle">再生</button></div>
+<div id="mini"><div id="bar"></div><div class="art" id="small"></div><div class="t" id="open" role="button" tabindex="0">曲を選んでください</div><button class="toggle ico" aria-label="再生"><svg class="play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg><svg class="pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg></button></div>
 <section id="full" hidden>
 <div class="row"><button id="close">閉じる</button></div>
 <div class="art" id="big"></div>
 <h2 id="title"></h2><small id="artist"></small>
 <input id="seek" type="range" min="0" max="100" step="0.1" value="0" aria-label="再生位置">
 <div class="row"><small id="time">0:00</small><small id="dur">0:00</small></div>
-<div class="row"><button id="prev">前の曲</button><button class="toggle">再生</button><button id="next">次の曲</button></div>
+<div class="row ctrl"><button class="ico" id="prev" aria-label="前の曲"><svg viewBox="0 0 24 24"><path d="M6 5h2.5v14H6zM19 5v14L9 12z"/></svg></button><button class="toggle ico" aria-label="再生"><svg class="play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg><svg class="pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg></button><button class="ico" id="next" aria-label="次の曲"><svg viewBox="0 0 24 24"><path d="M15.500 5H18v14h-2.500zM5 5l10 7-10 7z"/></svg></button></div>
 <div class="row"><button id="shuf" aria-pressed="false">シャッフル</button><button id="loop" aria-pressed="false">ループなし</button></div>
 </section>
 <audio id="a" playsinline preload="auto"></audio>
@@ -83,6 +111,29 @@ try{lists=JSON.parse(localStorage.getItem('hm-lists'))||[]}catch(e){}
 const L=id=>lists.find(l=>l.id===id);
 const inList=l=>l.songs.map(id=>songs.find(s=>s.id===id)).filter(Boolean);
 const pool=()=>L(playing)?inList(L(playing)):songs;
+// 再生履歴(新しい順に100件まで)
+let hist=[];
+try{hist=JSON.parse(localStorage.getItem('hm-history'))||[]}catch(e){}
+function saveHist(){try{localStorage.setItem('hm-history',JSON.stringify(hist))}catch(e){log('履歴を保存できません')}}
+function renderHist(){
+  const box=$('list'); box.textContent='';
+  const rows=hist.map(h=>({s:songs.find(x=>x.id===h.id),at:h.at})).filter(r=>r.s);
+  if(!rows.length){box.textContent='再生した曲がここに表示されます。';return}
+  for(const {s,at} of rows){
+    const li=document.createElement('li'), art=document.createElement('div'),
+      t=document.createElement('div'), b=document.createElement('b'), sm=document.createElement('small');
+    art.className='art'; bg(art,s); t.className='t';
+    b.textContent=s.title;
+    sm.textContent=new Date(at).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+'　'+s.artist;
+    t.append(b,sm); li.append(art,t); li.tabIndex=0;
+    li.onclick=()=>{playing='';queue=[];past=[];play(s)};
+    if(s===cur)li.className='on';
+    box.append(li);
+  }
+  const li=document.createElement('li');
+  li.append(btn('履歴を消去',()=>{if(confirm('再生履歴を消去しますか?')){hist=[];saveHist();render()}}));
+  box.append(li);
+}
 function save(){try{localStorage.setItem('hm-lists',JSON.stringify(lists))}catch(e){alert('保存できませんでした。画像を小さくしてください')}}
 function btn(text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=e=>{e.stopPropagation();fn()};return b}
 function closeEdit(){$('editbox').hidden=true;$('edit').setAttribute('aria-expanded','false')}
@@ -96,6 +147,7 @@ function render(){
     $('tabs').append(b);
   };
   tab('','すべての曲');
+  tab('history','履歴');
   for(const x of lists)tab(x.id,x.name,x.cover);
   $('tabs').append(btn('＋新規',()=>{
     const name=(prompt('再生リストの名前')||'').trim(); if(!name)return;
@@ -105,6 +157,7 @@ function render(){
   $('head').hidden=!l;
   $('lname').textContent=l?l.name:'';
   $('pick').textContent=picking?'追加を終える':'曲を追加';
+  if(view==='history')return renderHist();
   const rows=l&&!picking?inList(l):songs;
   $('list').textContent='';
   if(!rows.length)$('list').textContent=l&&!picking?'「曲を追加」から曲を入れてください。':'まだ曲がありません。ZIPを追加してください。';
@@ -151,16 +204,32 @@ $('pcover').onchange=e=>{
   };
   img.src=url; e.target.value='';
 };
+// 再生画面の背景色をジャケットの平均色から作る
+function tint(s){
+  const set=c=>$('full').style.setProperty('--tint',c);
+  set('#333');
+  if(!s||!s.art)return;
+  const img=new Image();
+  img.onload=()=>{
+    if(s!==cur)return;
+    const c=document.createElement('canvas'); c.width=c.height=1;
+    const g=c.getContext('2d'); g.drawImage(img,0,0,1,1);
+    const [r,gr,b]=g.getImageData(0,0,1,1).data;
+    set(`rgb(${r*.6|0},${gr*.6|0},${b*.6|0})`);
+  };
+  img.src=s.art;
+}
 function show(){
   $('open').textContent=$('title').textContent=cur?cur.title:'曲を選んでください';
   $('artist').textContent=cur?cur.artist:'';
-  bg($('small'),cur); bg($('big'),cur); render();
+  bg($('small'),cur); bg($('big'),cur); tint(cur); render();
 }
 // 画面ロック中でも次へ進めるよう、play()まで同期で実行する
 function play(s,back){
   if(!s)return;
   if(cur&&!back&&cur!==s)past.push(cur);
   cur=s; queue=queue.filter(x=>x!==s);
+  hist=[{id:s.id,at:Date.now()},...hist].slice(0,100); saveHist();
   a.src=s.url;
   a.play().catch(e=>log('再生失敗 '+e.name));
   if('mediaSession' in navigator)
@@ -198,12 +267,13 @@ function remove(s){
 }
 a.onended=()=>{ if(loop===2){a.currentTime=0;a.play()}else next(true) };
 a.onplay=a.onpause=()=>{
-  document.querySelectorAll('.toggle').forEach(b=>b.textContent=a.paused?'再生':'一時停止');
+  document.querySelectorAll('.toggle').forEach(b=>{b.classList.toggle('playing',!a.paused);b.setAttribute('aria-label',a.paused?'再生':'一時停止')});
   if(a.paused)log('停止');
 };
 a.ontimeupdate=()=>{
   $('time').textContent=fmt(a.currentTime); $('dur').textContent=fmt(a.duration);
   $('seek').value=a.duration?a.currentTime/a.duration*100:0;
+  $('bar').style.width=$('seek').value+'%';
 };
 a.onerror=()=>{if(cur)log('読み込みエラー: '+cur.title)};
 $('seek').oninput=()=>{if(a.duration)a.currentTime=$('seek').value/100*a.duration};
